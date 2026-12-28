@@ -89,6 +89,23 @@ func TestOneClientForManyGoroutines(t *testing.T) {
 	group.Wait()
 }
 
+func TestBatchGivesBackTheAnswers(t *testing.T) {
+	c := client(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"success":true,"data":{"batchId":"b1","status":"partial_failure","total":2,"succeeded":1,"failed":1,`+
+			`"results":[{"index":0,"success":true,"data":{"response":"Yes."}},{"index":1,"success":false,"error":"Insufficient credits"}]}}`)
+	})
+	batch, err := c.Batch(context.Background(), []vedika.BatchQuestion{{Text: "First?"}, {Text: "Second?"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.ID != "b1" || batch.Status != "partial_failure" || batch.Succeeded != 1 || batch.Failed != 1 || len(batch.Results) != 2 {
+		t.Fatalf("got %+v", batch)
+	}
+	if batch.Results[0].Data["response"] != "Yes." || batch.Results[1].Index != 1 || batch.Results[1].Error != "Insufficient credits" {
+		t.Fatalf("got %+v", batch.Results)
+	}
+}
+
 func TestFieldWinsOverExtra(t *testing.T) {
 	var body string
 	c := client(t, func(w http.ResponseWriter, r *http.Request) {

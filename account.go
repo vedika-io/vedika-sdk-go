@@ -46,11 +46,13 @@ func (c *Client) Batch(ctx context.Context, questions []BatchQuestion, options .
 	if err != nil {
 		return nil, err
 	}
-	out := &BatchResult{}
-	if _, err := c.fetch(ctx, call, out); err != nil {
+	var out struct {
+		Data BatchResult `json:"data"`
+	}
+	if _, err := c.fetch(ctx, call, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Data, nil
 }
 
 // Conversation is one saved chat. Messages is filled only by Client.Conversation.
