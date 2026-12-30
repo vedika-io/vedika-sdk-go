@@ -23,7 +23,7 @@ import (
 )
 
 // Version is the version of this module, sent in the User-Agent header.
-const Version = "0.1.1"
+const Version = "0.2.0"
 
 const publicOrigin = "https://api.vedika.io"
 const freeCountPath = "/api/v1/models/count-tokens"
@@ -93,11 +93,11 @@ func New(apiKey string, options ...Option) (*Client, error) {
 	return c, nil
 }
 
-// String keeps the API key out of a log line that prints the client.
-func (c *Client) String() string { return "vedika.Client(" + c.origin + ")" }
+// String keeps the API key out of a log line that prints the client or a copy of it.
+func (c Client) String() string { return "vedika.Client(" + c.origin + ")" }
 
 // GoString does the same for %#v.
-func (c *Client) GoString() string { return c.String() }
+func (c Client) GoString() string { return c.String() }
 
 func checkedOrigin(raw string) (string, error) {
 	u, err := url.Parse(raw)

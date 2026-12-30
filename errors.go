@@ -87,6 +87,7 @@ type failure struct {
 	Error             json.RawMessage `json:"error"`
 	Message           any             `json:"message"`
 	Code              any             `json:"code"`
+	Type              any             `json:"type"`
 	StatusCode        any             `json:"statusCode"`
 	RetryAfter        any             `json:"retryAfter"`
 	RetryAfterSeconds any             `json:"retryAfterSeconds"`
@@ -114,7 +115,7 @@ func (c *Client) failed(status int, body []byte) *Error {
 			status = int(n)
 		}
 	}
-	out := &Error{Status: status, Code: firstText(f.Code, inner.Code), Message: firstText(f.Message, plain, inner.Message), SupportCard: firstText(f.HelplineCard)}
+	out := &Error{Status: status, Code: firstText(f.Code, inner.Code, inner.Type), Message: firstText(f.Message, plain, inner.Message), SupportCard: firstText(f.HelplineCard)}
 	if out.Message == "" {
 		out.Message = "the API refused the call without saying why"
 	}

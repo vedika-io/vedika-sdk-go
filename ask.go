@@ -14,7 +14,8 @@ type BirthDetails struct {
 	Datetime  string  `json:"datetime"`
 	Latitude  float64 `json:"latitude"`
 	Longitude float64 `json:"longitude"`
-	// Timezone is the UTC offset at birth, "+05:30". A zone name is not accepted.
+	// Timezone is the UTC offset at birth, "+05:30", or a zone name, "Asia/Kolkata". An offset in
+	// Datetime wins, and with neither the API works the zone out from the place.
 	Timezone string `json:"timezone,omitempty"`
 }
 
@@ -27,34 +28,39 @@ type Question struct {
 
 	Language       string `json:"language,omitempty"`       // "en", "hi", "ta"...; read from the question when empty
 	ConversationID string `json:"conversationId,omitempty"` // from the last Answer, to go on with that chat
-	Speed          string `json:"speed,omitempty"`          // "standard", "fast", "eco" or "pro-ultra"
+	Speed          string `json:"speed,omitempty"`          // leave it empty and choose with Model; the levels it chose between are retired and Vedika Pro Ultra answers them
 	System         string `json:"system,omitempty"`         // "vedic", "western", "kp" or "vastu"
 	SystemPrompt   string `json:"systemPrompt,omitempty"`   // your own instructions for the answer
 
 	Detail         string   `json:"detail,omitempty"` // "brief", "standard" or "detailed"
-	Effort         string   `json:"effort,omitempty"` // "low", "medium", "high" or "max"
+	Effort         string   `json:"effort,omitempty"` // "low", "medium", "high", "xhigh" or "max"; "medium" when empty
 	MaxTokens      int      `json:"maxTokens,omitempty"`
 	Seed           *int64   `json:"seed,omitempty"`
 	Stop           []string `json:"stop,omitempty"`
 	ResponseFormat string   `json:"responseFormat,omitempty"` // "text", "markdown", "json" or "json_schema"
 
-	Images    []string `json:"images,omitempty"`    // https links, data URLs or base64 of photos; Pro Ultra only
+	Images    []string `json:"images,omitempty"`    // https links, data URLs or base64 of photos
 	WebSearch *bool    `json:"webSearch,omitempty"` // may the answer use the web
 
-	PromptSystem    string `json:"promptSystem,omitempty"`    // the answer style, such as "kp" or "vastu"; picked from the question when empty
+	PromptSystem    string `json:"promptSystem,omitempty"`    // another way to choose the chart system: "vedic", "western", "kp" or "vastu"
 	ResponseSchema  any    `json:"responseSchema,omitempty"`  // the JSON Schema of the answer, with ResponseFormat "json_schema"
 	ThinkingSummary bool   `json:"thinkingSummary,omitempty"` // a short note on how the model reasoned; streams only
 	VastuContext    any    `json:"vastuContext,omitempty"`    // a Vastu report the question is about
-
-	// The settings below need Speed "pro-ultra".
+	Container       any    `json:"container,omitempty"`       // skills, sent as you write them. See Answer.Files
 
 	Attachments  []File       `json:"attachments,omitempty"`  // files to read with the question
-	Show         []string     `json:"show,omitempty"`         // what your app can show beside the answer: "chart", "art", "card", "file", "questions" (FollowUps)
+	Show         []string     `json:"show,omitempty"`         // what your app can show beside the answer: "chart", "art", "card", "questions" (FollowUps)
 	MemoryUserID string       `json:"memoryUserId,omitempty"` // your own id for the end user; see Client.Memory
 	Tools        []Tool       `json:"tools,omitempty"`        // your own tools; see Answer.ToolCalls
 	ToolChoice   *ToolChoice  `json:"toolChoice,omitempty"`   // which tool the model may or must call
+	Model        string       `json:"model,omitempty"`        // "pro-ultra" or "pro-ultra-max", the stronger model; pro-ultra when empty
+	Thinking     *Thinking    `json:"thinking,omitempty"`     // whether it thinks before it answers
 	ToolTurnID   string       `json:"toolTurnId,omitempty"`   // from Answer.ToolCalls, to send back the results
 	ToolResults  []ToolResult `json:"toolResults,omitempty"`  // one for each call
+
+	// MaxIterations is the most requests Client.RunTools makes; 0 is no limit. With ToolChoice
+	// "any" or "tool" set it, or the loop does not end and each round is paid. It is not sent.
+	MaxIterations int `json:"-"`
 
 	// Extra holds request fields that have no field here. A name that does is taken from there.
 	Extra map[string]any `json:"-"`
@@ -94,7 +100,7 @@ type Answer struct {
 	ToolCalls       *ToolCalls   // set when the model called your tools instead of finishing
 	Charts          []Chart      // the pictures the turn drew, when the question set Show
 	Cards           []Card       // the results the turn chose to show, when the question set Show
-	Files           []AnswerFile // the files you asked for, when Show had "file"; your app builds them
+	Files           []AnswerFile // the finished files the model wrote; see Client.DownloadFile
 	WebSearch       *WebSearch   // what a web search found and cost
 	LimitedReason   string       // set when the answer was written at a limit, such as "time" or "length"
 	ThinkingSummary string       // the note a stream gives when the question asked for it
