@@ -210,6 +210,23 @@ func idPath(root, what, id string) (string, error) {
 	return root + url.PathEscape(id), nil
 }
 
+// DownloadFile reads the bytes of a file an answer made, by its AnswerFile.ID.
+func (c *Client) DownloadFile(ctx context.Context, fileID string, options ...CallOption) ([]byte, error) {
+	path, err := idPath("/v1/files/", "file", fileID)
+	if err != nil {
+		return nil, err
+	}
+	call, err := c.newCall(http.MethodGet, path+"/content", nil, nil, options)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := c.send(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	return reply.body, nil
+}
+
 // Memory is what is saved for one of your end users.
 type Memory struct {
 	UserID    string `json:"memoryUserId"`

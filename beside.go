@@ -1,6 +1,7 @@
 package vedika
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"unicode/utf8"
@@ -64,6 +65,11 @@ type Tool struct {
 	Description string `json:"description,omitempty"`
 	InputSchema any    `json:"inputSchema,omitempty"` // any JSON Schema the model API takes
 
+	// Run runs one call of this tool for Client.RunTools; it is not sent. call.Input is what the
+	// model wrote: check it. Return text, content blocks or a struct or map; a list is read as
+	// content blocks. An error tells the model that the tool failed.
+	Run func(ctx context.Context, call ToolCall) (any, error) `json:"-"`
+
 	// Extra holds the tool's other keys, such as "strict", "cache_control" or "display_width_px".
 	// A name that has a field is taken from there.
 	Extra map[string]any `json:"-"`
@@ -80,6 +86,13 @@ func (t Tool) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(all)
+}
+
+// Thinking says whether Pro Ultra thinks before it answers: Type "disabled" answers at once, and
+// "adaptive" is the same as leaving Question.Thinking out. It can be off at Effort "high" or lower;
+// Pro Ultra Max always thinks.
+type Thinking struct {
+	Type string `json:"type"`
 }
 
 // ToolChoice says whether the model may, must or must not call a tool.
@@ -109,8 +122,10 @@ func merged(v any, extra map[string]any) (map[string]any, error) {
 	return all, nil
 }
 
-// ToolCalls is a turn that waits for your tools. Run each call, then send the same question again
-// with TurnID as its ToolTurnID and one ToolResult for each call. A turn waits one hour.
+// ToolCalls is a turn that waits for your tools; Client.RunTools runs them for you. By hand, run
+// each call, then send the same question again
+// with TurnID as its ToolTurnID and one ToolResult for each call. A turn waits 24 hours, 7 days
+// with an Enterprise key.
 type ToolCalls struct {
 	TurnID string
 	Calls  []ToolCall
@@ -147,14 +162,15 @@ type Card struct {
 	Data json.RawMessage `json:"data"`
 }
 
-// AnswerFile is what a Word document or an Excel sheet holds. Your app builds the file from it and
-// offers the download: the API sends no finished file and stores none.
+// AnswerFile is a finished file the model wrote with code: a CSV, or a Word, Excel, PowerPoint or
+// PDF file when Question.Container names that skill. Get its bytes with Client.DownloadFile and
+// its ID. It is stored until you delete it.
 type AnswerFile struct {
-	Format  string   `json:"format"` // "word" or "excel"
-	Title   string   `json:"title"`
-	Columns []string `json:"columns,omitempty"` // excel: the heading of each column
-	Rows    [][]any  `json:"rows,omitempty"`    // excel: each cell is a string or a float64
-	Text    string   `json:"text,omitempty"`    // word: the whole text, in markdown
+	Format    string `json:"format"` // always "file"
+	ID        string `json:"id"`     // for Client.DownloadFile
+	Title     string `json:"title"`  // the file's name
+	MimeType  string `json:"mimeType,omitempty"`
+	SizeBytes int64  `json:"sizeBytes,omitempty"`
 }
 
 // WebSearch is what a web search found and cost. Show the sources with the answer.
@@ -163,12 +179,14 @@ type WebSearch struct {
 	PagesRead int         `json:"pagesRead"`
 	PriceUSD  float64     `json:"priceUsd"`
 	Sources   []WebSource `json:"sources"`
+	Results   []WebSource `json:"results"` // every page the searches returned
 }
 
-// WebSource is a page the answer used.
+// WebSource is a page the answer used or a search returned.
 type WebSource struct {
-	URL   string `json:"url"`
-	Title string `json:"title"`
+	URL     string `json:"url"`
+	Title   string `json:"title"`
+	PageAge string `json:"pageAge,omitempty"` // when it was last updated, when the search knows
 }
 
 // besideJSON is what the API sends beside the words of an answer. A stream sends it in events.

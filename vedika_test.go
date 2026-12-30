@@ -4,13 +4,16 @@ package vedika_test
 // These tests cover only what is special to Go.
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -127,7 +130,7 @@ func TestToolsFilesAndTheCallersKeyReachBothCalls(t *testing.T) {
 		raw, _ := io.ReadAll(r.Body)
 		body, key = string(raw), r.Header.Get("Idempotency-Key")
 		calls := `{"toolTurnId":"turn_1","toolUses":[{"id":"call_1","name":"left_click","toolsetName":"computer","input":{}}]}`
-		const file = `{"format":"excel","title":"Dasha","columns":["Planet","Years"],"rows":[["Sun",6]]}`
+		const file = `{"format":"file","id":"file_1","title":"dasha.csv","mimeType":"text/csv","sizeBytes":6}`
 		if strings.HasSuffix(r.URL.Path, "/stream") {
 			fmt.Fprint(w, "event: tool_use_delta\ndata: {\"id\":\"call_1\",\"name\":\"left_click\",\"partialJson\":\"{}\"}\n\n")
 			fmt.Fprintf(w, "event: file\ndata: %s\n\n", file)
@@ -142,14 +145,16 @@ func TestToolsFilesAndTheCallersKeyReachBothCalls(t *testing.T) {
 			Type: "bash_20250124", Name: "bash", Extra: map[string]any{"cache_control": map[string]any{"type": "ephemeral"}},
 		}, {Type: "computer_toolset_20260801"}},
 		ToolChoice:  &vedika.ToolChoice{Type: "tool", Name: "bash", DisableParallelToolUse: true},
+		Model:       "pro-ultra",
+		Thinking:    &vedika.Thinking{Type: "disabled"},
 		Attachments: []vedika.File{{Title: "reading.pdf", URL: "https://example.com/reading.pdf"}},
-		Show:        []string{"file"},
+		Show:        []string{"card"},
 	}
 	want := `{"question":"What does this reading say?",` +
 		`"attachments":[{"type":"document","title":"reading.pdf","source":{"type":"url","url":"https://example.com/reading.pdf"}}],` +
-		`"show":["file"],` +
+		`"show":["card"],` +
 		`"tools":[{"cache_control":{"type":"ephemeral"},"name":"bash","type":"bash_20250124"},{"type":"computer_toolset_20260801"}],` +
-		`"toolChoice":{"type":"tool","name":"bash","disable_parallel_tool_use":true}}`
+		`"toolChoice":{"type":"tool","name":"bash","disable_parallel_tool_use":true},"model":"pro-ultra","thinking":{"type":"disabled"}}`
 	const own = "my-own-key-0123456789"
 
 	answer, err := c.Ask(context.Background(), question, vedika.WithIdempotencyKey(own))
@@ -159,7 +164,8 @@ func TestToolsFilesAndTheCallersKeyReachBothCalls(t *testing.T) {
 	if answer.ToolCalls == nil || answer.ToolCalls.Calls[0].ToolsetName != "computer" {
 		t.Fatalf("ask read %+v", answer.ToolCalls)
 	}
-	if len(answer.Files) != 1 || answer.Files[0].Title != "Dasha" || answer.Files[0].Rows[0][1] != float64(6) {
+	want1 := vedika.AnswerFile{Format: "file", ID: "file_1", Title: "dasha.csv", MimeType: "text/csv", SizeBytes: 6}
+	if len(answer.Files) != 1 || answer.Files[0] != want1 {
 		t.Fatalf("ask read files %+v", answer.Files)
 	}
 	if body != want || key != own {
@@ -188,7 +194,7 @@ func TestToolsFilesAndTheCallersKeyReachBothCalls(t *testing.T) {
 	if streamed.ToolCalls == nil || streamed.ToolCalls.Calls[0].ToolsetName != "computer" {
 		t.Fatalf("stream read %+v", streamed.ToolCalls)
 	}
-	if len(streamed.Files) != 1 || streamed.Files[0].Format != "excel" {
+	if len(streamed.Files) != 1 || streamed.Files[0] != want1 {
 		t.Fatalf("stream read files %+v", streamed.Files)
 	}
 	if body != want || key != own {
@@ -198,7 +204,7 @@ func TestToolsFilesAndTheCallersKeyReachBothCalls(t *testing.T) {
 
 func TestPrintingAClientHidesTheKey(t *testing.T) {
 	c := client(t, nil)
-	if shown := fmt.Sprintf("%v %+v %#v %s", c, c, c, c); strings.Contains(shown, "vk_test_go") {
+	if shown := fmt.Sprintf("%v %+v %#v %s %v %+v %#v %s", c, c, c, c, *c, *c, *c, *c); strings.Contains(shown, "vk_test_go") {
 		t.Fatal(shown)
 	}
 }
@@ -302,6 +308,24 @@ func TestCallerDeadlineDuringRetryBackoffIsTimeout(t *testing.T) {
 	}
 }
 
+func TestModelError529ExtractsErrorType(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(529)
+		fmt.Fprint(w, `{"type":"error","error":{"type":"overloaded_error","message":"Model busy"}}`)
+	}))
+	t.Cleanup(server.Close)
+	c, err := vedika.New("vk_test_go", vedika.WithBaseURL(server.URL), vedika.WithMaxRetries(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Ask(context.Background(), vedika.Question{Text: "What is a nakshatra?"})
+	var e *vedika.Error
+	if !errors.As(err, &e) || e.Kind != vedika.KindServer || e.Status != 529 || e.Code != "overloaded_error" || e.Message != "Model busy" {
+		t.Fatalf("got %#v, want HTTP 529 overloaded_error", err)
+	}
+}
+
 func Example() {
 	client, err := vedika.New(os.Getenv("VEDIKA_API_KEY"))
 	if err != nil {
@@ -338,5 +362,61 @@ func ExampleClient_Stream() {
 	}
 	if err := stream.Err(); err != nil {
 		fmt.Println(err)
+	}
+}
+
+func TestContainerIsSentAsWritten(t *testing.T) {
+	skills := map[string]any{"skills": []any{map[string]any{"skill_id": "pdf", "version": "latest"}}, "id": "cont_1"}
+	for _, question := range []string{"Make my chart a PDF", "meri kundli ka pdf bna do, btaiye", "मेरी कुंडली की PDF बना दीजिए", "என் ஜாதகத்தை PDF ஆக்குங்கள்"} {
+		for _, container := range []any{skills, "cont_abc123"} {
+			var sent []any
+			c := client(t, func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				var body map[string]any
+				_ = json.Unmarshal(raw, &body)
+				sent = append(sent, body["container"])
+				if r.URL.Path == "/api/v1/astrology/query/stream" {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "event: completed\ndata: {\"response\":\"ok\"}\n\n")
+					return
+				}
+				_, _ = io.WriteString(w, `{"response":"ok"}`)
+			})
+			q := vedika.Question{Text: question, Container: container}
+			if _, err := c.Ask(context.Background(), q); err != nil {
+				t.Fatal(err)
+			}
+			stream, err := c.Stream(context.Background(), q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for stream.Next() {
+			}
+			_ = stream.Close()
+			if !reflect.DeepEqual(sent, []any{container, container}) {
+				t.Fatalf("sent %v, want %v twice", sent, container)
+			}
+		}
+	}
+}
+
+func TestDownloadFileReturnsTheBytes(t *testing.T) {
+	file := []byte{'%', 'P', 0x00, 0xff, 0xfe, ' '}
+	c := client(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/v1/files/file_a%20b%3F/content" || r.Header.Get("Authorization") != "Bearer vk_test_go" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":"No such file"}`)
+			return
+		}
+		_, _ = w.Write(file)
+	})
+	got, err := c.DownloadFile(context.Background(), "file_a b?")
+	if err != nil || !bytes.Equal(got, file) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	_, err = c.DownloadFile(context.Background(), "missing")
+	var refused *vedika.Error
+	if !errors.As(err, &refused) || refused.Status != http.StatusNotFound || refused.Kind != vedika.KindNotFound {
+		t.Fatalf("got %v", err)
 	}
 }
